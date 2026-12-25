@@ -1,30 +1,21 @@
 <?php
-// auth_check.php - Protects pages by verifying user is logged in.
+// auth_check.php - Protects pages by verifying user is logged in and has a valid active org.
 
-// Start the session to access session variables.
-if (session_status() === PHP_SESSION_NONE) {
-    session_name('thread_session');
-    session_set_cookie_params([
-        'path' => '/thread/',
-        'secure' => true,
-        'httponly' => true,
-        'samesite' => 'Lax'
-    ]);
-    session_start();
-}
+require_once __DIR__ . '/config.php';
+pym_start_session();
 
 // Check if the user is logged in.
-// The 'logged_in' session variable is set to true in login.php upon success.
-if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
-    // User is not logged in.
-    // Set a message to inform them why they were redirected.
+if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true || empty($_SESSION['user_id'])) {
     $_SESSION['message'] = "You must be logged in to access that page.";
     $_SESSION['message_type'] = 'error';
-    
-    // Redirect to the login page.
+
     header('Location: index.php');
     exit();
 }
 
-// If the script reaches this point, the user is authenticated.
+require_once __DIR__ . '/db.php';
+
+// Validate active organization membership (auto-creates personal org if none exists).
+$active_org_id = pym_ensure_active_org($conn, (int)$_SESSION['user_id']);
+$user_orgs = pym_get_user_orgs($conn, (int)$_SESSION['user_id']);
 ?>

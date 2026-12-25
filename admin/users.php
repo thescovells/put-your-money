@@ -1,53 +1,75 @@
 <?php
-// admin/users.php - Lists all users.
+// admin/users.php - Lists and manages members of the active organization.
 
 require_once 'auth_check.php';
 
-// --- Handle Actions (POST for Delete/Toggle Admin) ---
+// --- Handle Actions (POST for Remove / Toggle Org Admin) ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = $_POST['action'] ?? '';
-    $user_id = (int)($_POST['user_id'] ?? 0);
+    pym_require_csrf(false, 'users.php');
 
-    if ($action === 'delete' && $user_id > 0) {
-        // Prevent admin from deleting themselves
-        if ($user_id === $_SESSION['user_id']) {
-            // Set error message
+    $action = $_POST['action'] ?? '';
+    $target_user_id = (int)($_POST['user_id'] ?? 0);
+
+    if ($action === 'remove' && $target_user_id > 0) {
+        if ($target_user_id === (int)$_SESSION['user_id']) {
+            $_SESSION['message'] = "You cannot remove yourself from the organization.";
+            $_SESSION['message_type'] = 'error';
         } else {
-            $stmt = $conn->prepare("DELETE FROM thread_users WHERE id = ?");
-            $stmt->bind_param("i", $user_id);
+            $stmt = $conn->prepare("DELETE FROM thread_org_members WHERE org_id = ? AND user_id = ?");
+            $stmt->bind_param("ii", $active_org_id, $target_user_id);
             $stmt->execute();
             $stmt->close();
+            $_SESSION['message'] = "Member removed from organization.";
+            $_SESSION['message_type'] = 'success';
         }
-    } elseif ($action === 'toggle_admin' && $user_id > 0) {
-        // Prevent admin from removing their own admin status
-        if ($user_id !== $_SESSION['user_id']) {
-            $stmt = $conn->prepare("UPDATE thread_users SET is_admin = !is_admin WHERE id = ?");
-            $stmt->bind_param("i", $user_id);
+    } elseif ($action === 'toggle_admin' && $target_user_id > 0) {
+        if ($target_user_id === (int)$_SESSION['user_id']) {
+            $_SESSION['message'] = "You cannot change your own admin role.";
+            $_SESSION['message_type'] = 'error';
+        } else {
+            $stmt = $conn->prepare("UPDATE thread_org_members SET role = IF(role = 'admin', 'member', 'admin') WHERE org_id = ? AND user_id = ?");
+            $stmt->bind_param("ii", $active_org_id, $target_user_id);
             $stmt->execute();
             $stmt->close();
+            $_SESSION['message'] = "Member admin role updated.";
+            $_SESSION['message_type'] = 'success';
         }
     }
-    // Redirect to the same page to see changes
+    $conn->close();
     header("Location: users.php");
     exit();
 }
 
-
-// --- Fetch All Users ---
+// --- Fetch Members of Active Organization ---
 $users_sql = "
-    SELECT u.id, u.email, u.first_name, u.last_name, u.company_name, u.is_admin, r.role_name 
-    FROM thread_users u
-    LEFT JOIN thread_roles r ON u.role_id = r.id
-    ORDER BY u.created_at DESC
+    SELECT u.id, u.email, u.first_name, u.last_name,
+           COALESCE(om.company_name, u.company_name) AS company_name,
+           om.role AS org_role,
+           r.role_name
+    FROM thread_org_members om
+    JOIN thread_users u ON om.user_id = u.id
+    LEFT JOIN thread_roles r ON COALESCE(om.role_id, u.role_id) = r.id
+    WHERE om.org_id = ?
+    ORDER BY om.joined_at DESC
 ";
-$users_result = $conn->query($users_sql);
-$users = $users_result->fetch_all(MYSQLI_ASSOC);
+$stmt = $conn->prepare($users_sql);
+$stmt->bind_param("i", $active_org_id);
+$stmt->execute();
+$users = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+$stmt->close();
 
 $conn->close();
 include '_header.php';
 ?>
 
-<h1 class="text-2xl font-bold mb-6">User Management</h1>
+<h1 class="text-2xl font-bold mb-6">Organization Members</h1>
+
+<?php if (!empty($_SESSION['message'])): ?>
+    <div class="p-4 mb-4 text-sm <?php echo ($_SESSION['message_type'] ?? '') === 'error' ? 'text-red-700 bg-red-100' : 'text-green-700 bg-green-100'; ?> rounded-lg" role="alert">
+        <?php echo htmlspecialchars($_SESSION['message'], ENT_QUOTES, 'UTF-8'); ?>
+    </div>
+    <?php unset($_SESSION['message'], $_SESSION['message_type']); ?>
+<?php endif; ?>
 
 <div class="overflow-x-auto">
     <table class="min-w-full bg-white">
@@ -57,31 +79,33 @@ include '_header.php';
                 <th class="text-left py-3 px-4">Name</th>
                 <th class="text-left py-3 px-4">Company</th>
                 <th class="text-left py-3 px-4">Role</th>
-                <th class="text-center py-3 px-4">Admin?</th>
+                <th class="text-center py-3 px-4">Org Admin?</th>
                 <th class="text-center py-3 px-4">Actions</th>
             </tr>
         </thead>
         <tbody class="text-gray-700">
             <?php foreach ($users as $user): ?>
-                <tr class="border-b <?php echo $user['id'] === $_SESSION['user_id'] ? 'bg-blue-50' : ''; ?>">
+                <tr class="border-b <?php echo ((int)$user['id'] === (int)$_SESSION['user_id']) ? 'bg-blue-50' : ''; ?>">
                     <td class="py-3 px-4"><?php echo htmlspecialchars($user['email']); ?></td>
-                    <td class="py-3 px-4"><?php echo htmlspecialchars($user['first_name'] . ' ' . $user['last_name']); ?></td>
-                    <td class="py-3 px-4"><?php echo htmlspecialchars($user['company_name']); ?></td>
+                    <td class="py-3 px-4"><?php echo htmlspecialchars(trim($user['first_name'] . ' ' . $user['last_name'])); ?></td>
+                    <td class="py-3 px-4"><?php echo htmlspecialchars($user['company_name'] ?? ''); ?></td>
                     <td class="py-3 px-4"><?php echo htmlspecialchars($user['role_name'] ?? 'N/A'); ?></td>
-                    <td class="py-3 px-4 text-center"><?php echo $user['is_admin'] ? 'Yes' : 'No'; ?></td>
+                    <td class="py-3 px-4 text-center"><?php echo ($user['org_role'] === 'admin') ? 'Yes' : 'No'; ?></td>
                     <td class="py-3 px-4 text-center">
-                        <a href="user_edit.php?id=<?php echo $user['id']; ?>" class="text-blue-600 hover:underline text-sm">Edit</a>
-                        
-                        <?php if ($user['id'] !== $_SESSION['user_id']): // Can't delete or toggle self ?>
-                        <form action="users.php" method="POST" class="inline-block ml-2" onsubmit="return confirm('Are you sure you want to toggle admin status for this user?');">
+                        <a href="user_edit.php?id=<?php echo (int)$user['id']; ?>" class="text-blue-600 hover:underline text-sm">Edit</a>
+
+                        <?php if ((int)$user['id'] !== (int)$_SESSION['user_id']): ?>
+                        <form action="users.php" method="POST" class="inline-block ml-2" onsubmit="return confirm('Toggle org admin role for this member?');">
+                            <?php echo pym_csrf_field(); ?>
                             <input type="hidden" name="action" value="toggle_admin">
-                            <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
-                            <button type="submit" class="text-purple-600 hover:underline text-sm"><?php echo $user['is_admin'] ? 'Remove Admin' : 'Make Admin'; ?></button>
+                            <input type="hidden" name="user_id" value="<?php echo (int)$user['id']; ?>">
+                            <button type="submit" class="text-purple-600 hover:underline text-sm"><?php echo ($user['org_role'] === 'admin') ? 'Remove Admin' : 'Make Admin'; ?></button>
                         </form>
-                        <form action="users.php" method="POST" class="inline-block ml-2" onsubmit="return confirm('Are you sure you want to DELETE this user? This is irreversible.');">
-                            <input type="hidden" name="action" value="delete">
-                            <input type="hidden" name="user_id" value="<?php echo $user['id']; ?>">
-                            <button type="submit" class="text-red-600 hover:underline text-sm">Delete</button>
+                        <form action="users.php" method="POST" class="inline-block ml-2" onsubmit="return confirm('Remove this member from your organization?');">
+                            <?php echo pym_csrf_field(); ?>
+                            <input type="hidden" name="action" value="remove">
+                            <input type="hidden" name="user_id" value="<?php echo (int)$user['id']; ?>">
+                            <button type="submit" class="text-red-600 hover:underline text-sm">Remove</button>
                         </form>
                         <?php endif; ?>
                     </td>

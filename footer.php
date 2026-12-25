@@ -1,22 +1,22 @@
 <?php
 /**
- * The Thread - App-Specific Footer
+ * Put Your Money - App-Specific Footer
  */
-$app_slug = 'thread';
+$app_slug = 'put-your-money';
 ?>
     <footer class="bg-brand-dark text-gray-400 py-12 px-6 border-t-8 border-brand-orange mt-auto">
         <div class="max-w-6xl mx-auto">
             <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-8 mb-10">
                 <div>
-                    <h3 class="font-display font-black text-xl text-white uppercase tracking-tighter mb-2">The Thread</h3>
-                    <p class="text-sm max-w-md">Put your budget where your brain is—a weekly 10-question strategic wagering quiz with multipliers, badges, and leaderboards.</p>
+                    <h3 class="font-display font-black text-xl text-white uppercase tracking-tighter mb-2">Put Your Money</h3>
+                    <p class="text-sm max-w-md">Put your budget where your brain is—a multi-tenant weekly 10-question strategic wagering quiz with multipliers, badges, and organization leaderboards.</p>
                 </div>
 
                 <div class="flex flex-col gap-3 md:items-end">
                     <?php require_once __DIR__ . '/../components/footer-links.php'; ?>
                     <div class="flex flex-wrap gap-6 text-xs font-bold uppercase tracking-wider">
                         <a href="/about.php" class="text-gray-400 hover:text-brand-orange transition-colors">About TheScovells</a>
-                        <a href="https://github.com/thescovells/thread" target="_blank" rel="noopener noreferrer" class="text-brand-orange hover:text-white transition-colors">Fork on GitHub &rarr;</a>
+                        <a href="https://github.com/thescovells/put-your-money" target="_blank" rel="noopener noreferrer" class="text-brand-orange hover:text-white transition-colors">Fork on GitHub &rarr;</a>
                     </div>
                 </div>
             </div>

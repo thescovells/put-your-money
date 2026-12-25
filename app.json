@@ -1,0 +1,14 @@
+{
+  "app_slug": "put-your-money",
+  "name": "Put Your Money",
+  "tagline": "Put your budget where your brain is—a weekly strategic wagering quiz for teams and organizations.",
+  "category": "Joyful Friction",
+  "image_url": "assets/cards/put-your-money.png",
+  "insight_text": "Industry newsletters and internal training updates rarely get read. Turning weekly industry news into a high-stakes budget-wagering game with team leaderboards and collectible badges makes staying sharp genuinely fun.",
+  "what_it_does": "A multi-tenant weekly 10-question strategic wagering quiz where players allocate a $100,000 confidence budget across 10 categories before seeing the questions, deploy one-time multipliers, earn 12 achievement badges, and compete on Individual, Company, and Role leaderboards.",
+  "how_it_works": "Sign in with a passwordless magic link, join an organization via invite code or spin up your own workspace, allocate $100,000 across 10 categories in $5,000 increments, answer each question with optional 0.5x/2x/3x multipliers, and review Post-Campaign Analysis and org-scoped leaderboards.",
+  "version": "2.0.0",
+  "status": "live",
+  "github_link": "https://github.com/thescovells/put-your-money",
+  "live_link": "https://scovell.xyz/put-your-money/"
+}

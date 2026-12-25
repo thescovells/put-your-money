@@ -2,28 +2,34 @@
 // quiz.php - Handles the main quiz flow: budget allocation and questions.
 
 require_once 'auth_check.php';
-require_once 'config.php';
-require_once 'db.php';
 
-$user_id = $_SESSION['user_id'];
+$user_id = (int)$_SESSION['user_id'];
 
-// --- Game State Check ---
-// 1. Find the current active quiz.
-$quiz_result = $conn->query("SELECT id, title FROM thread_quizzes WHERE status = 'Active' AND NOW() BETWEEN start_date AND end_date LIMIT 1");
+// --- Game State Check (Scoped to Active Organization) ---
+// 1. Find the current active quiz for this organization.
+$stmt = $conn->prepare("SELECT id, title FROM thread_quizzes WHERE org_id = ? AND status = 'Active' AND NOW() BETWEEN start_date AND end_date LIMIT 1");
+$stmt->bind_param("i", $active_org_id);
+$stmt->execute();
+$quiz_result = $stmt->get_result();
 if ($quiz_result->num_rows === 0) {
-    $_SESSION['message'] = "There is no active quiz right now. Please check back later.";
+    $stmt->close();
+    $conn->close();
+    $_SESSION['message'] = "There is no active quiz right now for your organization. Please check back later.";
     $_SESSION['message_type'] = 'info';
     header('Location: dashboard.php');
     exit();
 }
 $active_quiz = $quiz_result->fetch_assoc();
-$quiz_id = $active_quiz['id'];
+$quiz_id = (int)$active_quiz['id'];
+$stmt->close();
 
 // 2. Check if user has already completed the quiz.
-$stmt = $conn->prepare("SELECT id FROM thread_scores WHERE user_id = ? AND quiz_id = ?");
-$stmt->bind_param("ii", $user_id, $quiz_id);
+$stmt = $conn->prepare("SELECT id FROM thread_scores WHERE user_id = ? AND quiz_id = ? AND org_id = ?");
+$stmt->bind_param("iii", $user_id, $quiz_id, $active_org_id);
 $stmt->execute();
 if ($stmt->get_result()->num_rows > 0) {
+    $stmt->close();
+    $conn->close();
     $_SESSION['message'] = "You have already completed this week's quiz.";
     $_SESSION['message_type'] = 'info';
     header('Location: dashboard.php');
@@ -37,15 +43,26 @@ $stmt->bind_param("ii", $user_id, $quiz_id);
 $stmt->execute();
 $budget_result = $stmt->get_result();
 $has_allocated_budget = $budget_result->num_rows > 0;
+$existing_budget_row = $has_allocated_budget ? $budget_result->fetch_assoc() : null;
 $stmt->close();
+
+$csrf_token = pym_csrf_token();
 
 // --- Routing ---
 if ($has_allocated_budget) {
 
     $step = (int)($_GET['step'] ?? 1);
+    if ($step < 1) {
+        $step = 1;
+    }
+
+    // Reset session if cached quiz belongs to another org or another quiz
+    if (isset($_SESSION['quiz_org_id']) && (int)$_SESSION['quiz_org_id'] !== $active_org_id) {
+        unset($_SESSION['quiz_questions'], $_SESSION['quiz_budget_allocations'], $_SESSION['quiz_toolkit_used']);
+    }
 
     // On the first question of a new session, fetch all questions and store them.
-    if ($step === 1 && !isset($_SESSION['quiz_questions'])) {
+    if (!isset($_SESSION['quiz_questions'])) {
         $question_sql = "
             SELECT q.id, q.quiz_id, q.category_id, q.question_text, q.option_a, q.option_b, q.option_c, q.option_d, c.name as category_name
             FROM thread_questions q
@@ -60,25 +77,27 @@ if ($has_allocated_budget) {
         $_SESSION['quiz_questions'] = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
 
-        // Also store the user's budget allocation in the session
-        $budget_result = $conn->query("SELECT allocations FROM thread_user_budgets WHERE user_id = {$user_id} AND quiz_id = {$quiz_id}");
-        $_SESSION['quiz_budget_allocations'] = json_decode($budget_result->fetch_assoc()['allocations'], true);
-        
-        // And initialize the toolkit usage
+        // Store the user's budget allocation in the session (prepared statement already executed above)
+        $_SESSION['quiz_budget_allocations'] = json_decode($existing_budget_row['allocations'], true) ?: [];
+        $_SESSION['quiz_org_id'] = $active_org_id;
+
+        // Initialize the toolkit usage
         $_SESSION['quiz_toolkit_used'] = ['ab_test' => false, 'strong_insight' => false, 'big_idea' => false];
     }
 
+    $total_questions = count($_SESSION['quiz_questions']);
+
     // Check if the quiz is over.
-    if ($step > 10) {
-        header("Location: summary.php?quiz_id = " . $quiz_id);
+    if ($step > $total_questions || $step > 10) {
+        $conn->close();
+        header("Location: summary.php?quiz_id=" . $quiz_id);
         exit();
     }
-    
+
     $question_index = $step - 1;
     if (!isset($_SESSION['quiz_questions'][$question_index])) {
-        // This can happen if the user manually changes the step in the URL
-        // Or if the quiz has fewer than 10 questions.
-        header("Location: summary.php?quiz_id = " . $quiz_id);
+        $conn->close();
+        header("Location: summary.php?quiz_id=" . $quiz_id);
         exit();
     }
 
@@ -87,15 +106,17 @@ if ($has_allocated_budget) {
     $category_id = $current_question['category_id'];
     $investment = $_SESSION['quiz_budget_allocations'][$category_id] ?? 0;
 
-    // --- SHOW QUESTION VIEW (This is now the only view rendered by PHP) ---
+    $conn->close();
+
+    // --- SHOW QUESTION VIEW ---
     include '_header.php';
     ?>
     <style>
-        @keyframes flash-green { 
+        @keyframes flash-green {
             50% { background-color: #10B981; color: white; border-color: #10B981; }
             100% { background-color: #10B981; color: white; border-color: #10B981; }
         }
-        @keyframes flash-red { 
+        @keyframes flash-red {
             50% { background-color: #EF4444; color: white; border-color: #EF4444; }
             100% { background-color: #EF4444; color: white; border-color: #EF4444; }
         }
@@ -106,7 +127,7 @@ if ($has_allocated_budget) {
     <main id="quiz-container" class="bg-white p-6 rounded-lg shadow-lg max-w-4xl mx-auto">
         <div class="text-center mb-6">
             <p class="text-sm font-semibold text-indigo-600"><?php echo htmlspecialchars($current_question['category_name']); ?></p>
-            <h2 class="text-2xl font-bold">Question <?php echo $step; ?> of 10</h2>
+            <h2 class="text-2xl font-bold">Question <?php echo $step; ?> of <?php echo $total_questions; ?></h2>
             <p class="mt-4 text-lg"><?php echo nl2br(htmlspecialchars($current_question['question_text'])); ?></p>
         </div>
 
@@ -116,7 +137,8 @@ if ($has_allocated_budget) {
         </div>
 
         <form id="question-form" action="process_answer.php" method="POST">
-            <input type="hidden" name="question_id" value="<?php echo $current_question['id']; ?>">
+            <?php echo pym_csrf_field(); ?>
+            <input type="hidden" name="question_id" value="<?php echo (int)$current_question['id']; ?>">
             <input type="hidden" name="step" value="<?php echo $step; ?>">
             <input type="hidden" name="is_ajax" value="1">
             <input type="hidden" name="chosen_answer" id="chosen_answer_input" value="">
@@ -139,7 +161,7 @@ if ($has_allocated_budget) {
             </div>
 
             <div class="p-4 rounded-lg bg-gray-800 text-white">
-                <h3 class="text-lg font-semibold text-center mb-3">2. Confirm & Submit your answer</h3>
+                <h3 class="text-lg font-semibold text-center mb-3">2. Confirm &amp; Submit your answer</h3>
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <button type="button" data-multiplier="1.0" data-tool-name="Submit Answer" class="submit-btn bg-blue-500 hover:bg-blue-600 p-3 rounded-lg flex flex-col items-center justify-center">
                         <span class="font-bold text-lg">Submit Answer</span>
@@ -179,20 +201,26 @@ if ($has_allocated_budget) {
     <script>
     document.addEventListener('DOMContentLoaded', () => {
         const quizContainer = document.getElementById('quiz-container');
-        
-        // Modal elements
+        const csrfToken = <?php echo json_encode($csrf_token); ?>;
+        const totalQuestions = <?php echo (int)$total_questions; ?>;
+
         const modal = document.getElementById('confirmation-modal');
         const modalTitle = document.getElementById('modal-title');
         const modalBody = document.getElementById('modal-body');
         const modalCancelBtn = document.getElementById('modal-cancel-btn');
         const modalConfirmBtn = document.getElementById('modal-confirm-btn');
 
-        // State variables
-        let currentInvestment = <?php echo $investment; ?>;
+        let currentInvestment = <?php echo (int)$investment; ?>;
         let currentQuestionData = <?php echo json_encode($current_question); ?>;
         let selectedAnswer = '';
         let selectedMultiplier = 0;
         let modalMode = 'confirm';
+
+        function escapeHtml(str) {
+            return String(str ?? '').replace(/[&<>"']/g, s => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[s]));
+        }
 
         function showModal(title, body, mode = 'confirm') {
             modalTitle.textContent = title;
@@ -233,11 +261,13 @@ if ($has_allocated_budget) {
             const submit = () => {
                 const form = document.getElementById('question-form');
                 const formData = new FormData(form);
-                
+                formData.set('csrf_token', csrfToken);
+
                 quizContainer.innerHTML = '<div class="text-center p-12"><p class="text-lg font-semibold">Processing...</p></div>';
 
                 fetch('process_answer.php', {
                     method: 'POST',
+                    headers: { 'X-CSRF-Token': csrfToken },
                     body: formData
                 })
                 .then(response => response.json())
@@ -249,7 +279,7 @@ if ($has_allocated_budget) {
                 })
                 .catch(error => {
                     console.error('Error:', error);
-                    quizContainer.innerHTML = `<div class="text-center p-12"><p class="text-lg font-semibold text-red-500">An error occurred: ${error.message}. Please try again.</p></div>`;
+                    quizContainer.innerHTML = `<div class="text-center p-12"><p class="text-lg font-semibold text-red-500">An error occurred: ${escapeHtml(error.message)}. Please try again.</p></div>`;
                 });
             };
 
@@ -261,7 +291,7 @@ if ($has_allocated_budget) {
                 const loseAmount = (currentInvestment * selectedMultiplier).toLocaleString();
                 let title = `Confirm: ${toolName}`;
                 let body = `You stand to win <span class="font-bold">$${winAmount}</span> or lose <span class="font-bold">$${loseAmount}</span>.<br><br>This is a one-time use item for this quiz.`;
-                
+
                 modalConfirmBtn.onclick = () => {
                     hideModal();
                     submit();
@@ -283,13 +313,13 @@ if ($has_allocated_budget) {
 
                 answerButtonsHTML += `
                     <button type="button" disabled class="${btnClass}">
-                        <span class="font-bold">${option})</span> ${currentQuestionData['option_' + option.toLowerCase()]}
+                        <span class="font-bold">${option})</span> ${escapeHtml(currentQuestionData['option_' + option.toLowerCase()])}
                     </button>
                 `;
             });
 
             const nextButtonHTML = result.is_finished
-                ? `<a href="${result.next_url}" class="mt-6 inline-block bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-6 rounded-lg">See Final Results</a>`
+                ? `<a href="${escapeHtml(result.next_url)}" class="mt-6 inline-block bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-6 rounded-lg">See Final Results</a>`
                 : `<button type="button" data-next-step="${parseInt(currentQuestionData.step) + 1}" class="next-question-btn mt-6 inline-block bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-6 rounded-lg">Next Question</button>`;
 
             const resultPanelHTML = `
@@ -305,14 +335,14 @@ if ($has_allocated_budget) {
 
             const resultViewHTML = `
                 <div class="text-center mb-6">
-                    <p class="text-sm font-semibold text-indigo-600">${currentQuestionData.category_name}</p>
-                    <h2 class="text-2xl font-bold">Question ${currentQuestionData.step} Result</h2>
-                    <p class="mt-4 text-lg">${currentQuestionData.question_text.replace(/\\r\\n/g, '<br>')}</p>
+                    <p class="text-sm font-semibold text-indigo-600">${escapeHtml(currentQuestionData.category_name)}</p>
+                    <h2 class="text-2xl font-bold">Question ${parseInt(currentQuestionData.step)} Result</h2>
+                    <p class="mt-4 text-lg">${escapeHtml(currentQuestionData.question_text).replace(/\r?\n/g, '<br>')}</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">${answerButtonsHTML}</div>
                 ${resultPanelHTML}
             `;
-            
+
             quizContainer.innerHTML = resultViewHTML;
         }
 
@@ -323,13 +353,12 @@ if ($has_allocated_budget) {
             const nextStep = btn.dataset.nextStep;
             quizContainer.innerHTML = '<div class="text-center p-12"><p class="text-lg font-semibold">Loading next question...</p></div>';
 
-            fetch(`get_question.php?step=${nextStep}`)
+            fetch(`get_question.php?step=${encodeURIComponent(nextStep)}`)
                 .then(response => response.json())
                 .then(data => {
                     if (data.error) {
                         throw new Error(data.error);
                     }
-                    // Update state for the new question
                     currentQuestionData = data.question;
                     currentInvestment = data.investment;
                     selectedAnswer = '';
@@ -337,7 +366,7 @@ if ($has_allocated_budget) {
                 })
                 .catch(error => {
                     console.error('Error:', error);
-                    quizContainer.innerHTML = `<div class="text-center p-12"><p class="text-lg font-semibold text-red-500">An error occurred: ${error.message}. Please try again.</p></div>`;
+                    quizContainer.innerHTML = `<div class="text-center p-12"><p class="text-lg font-semibold text-red-500">An error occurred: ${escapeHtml(error.message)}. Please try again.</p></div>`;
                 });
         }
 
@@ -347,9 +376,9 @@ if ($has_allocated_budget) {
 
             const questionViewHTML = `
                 <div class="text-center mb-6">
-                    <p class="text-sm font-semibold text-indigo-600">${question.category_name}</p>
-                    <h2 class="text-2xl font-bold">Question ${question.step} of 10</h2>
-                    <p class="mt-4 text-lg">${question.question_text.replace(/\\r\\n/g, '<br>')}</p>
+                    <p class="text-sm font-semibold text-indigo-600">${escapeHtml(question.category_name)}</p>
+                    <h2 class="text-2xl font-bold">Question ${parseInt(question.step)} of ${totalQuestions}</h2>
+                    <p class="mt-4 text-lg">${escapeHtml(question.question_text).replace(/\r?\n/g, '<br>')}</p>
                 </div>
 
                 <div class="text-center bg-gray-100 p-4 rounded-lg mb-6">
@@ -358,22 +387,23 @@ if ($has_allocated_budget) {
                 </div>
 
                 <form id="question-form" action="process_answer.php" method="POST">
-                    <input type="hidden" name="question_id" value="${question.id}">
-                    <input type="hidden" name="step" value="${question.step}">
+                    <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
+                    <input type="hidden" name="question_id" value="${parseInt(question.id)}">
+                    <input type="hidden" name="step" value="${parseInt(question.step)}">
                     <input type="hidden" name="is_ajax" value="1">
                     <input type="hidden" name="chosen_answer" id="chosen_answer_input" value="">
                     <input type="hidden" name="multiplier" id="multiplier_input" value="">
 
                     <h3 class="text-lg font-semibold text-center mb-2">1. Choose your answer</h3>
                     <div id="answer-options" class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                        <button type="button" data-answer="A" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">A)</span> ${question.option_a}</button>
-                        <button type="button" data-answer="B" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">B)</span> ${question.option_b}</button>
-                        <button type="button" data-answer="C" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">C)</span> ${question.option_c}</button>
-                        <button type="button" data-answer="D" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">D)</span> ${question.option_d}</button>
+                        <button type="button" data-answer="A" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">A)</span> ${escapeHtml(question.option_a)}</button>
+                        <button type="button" data-answer="B" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">B)</span> ${escapeHtml(question.option_b)}</button>
+                        <button type="button" data-answer="C" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">C)</span> ${escapeHtml(question.option_c)}</button>
+                        <button type="button" data-answer="D" class="answer-btn text-left p-4 border rounded-lg hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"><span class="font-bold">D)</span> ${escapeHtml(question.option_d)}</button>
                     </div>
 
                     <div class="p-4 rounded-lg bg-gray-800 text-white">
-                        <h3 class="text-lg font-semibold text-center mb-3">2. Confirm & Submit your answer</h3>
+                        <h3 class="text-lg font-semibold text-center mb-3">2. Confirm &amp; Submit your answer</h3>
                         <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                             <button type="button" data-multiplier="1.0" data-tool-name="Submit Answer" class="submit-btn bg-blue-500 hover:bg-blue-600 p-3 rounded-lg flex flex-col items-center justify-center">
                                 <span class="font-bold text-lg">Submit Answer</span>
@@ -398,7 +428,6 @@ if ($has_allocated_budget) {
             quizContainer.innerHTML = questionViewHTML;
         }
 
-        // Initial event listeners
         quizContainer.addEventListener('click', handleAnswerSelection);
         quizContainer.addEventListener('click', handleFormSubmit);
         quizContainer.addEventListener('click', handleNextQuestion);
@@ -414,21 +443,29 @@ if ($has_allocated_budget) {
 } else {
     // --- Handle Budget Allocation Form Submission (POST) ---
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        pym_require_csrf(false, 'quiz.php');
+
         $allocations = $_POST['allocations'] ?? [];
         $total_allocation = 0;
         $processed_allocations = [];
 
         foreach ($allocations as $category_id => $amount) {
-            $amount = (int)str_replace(',', '', $amount);
-            if ($amount < 0 || $amount % 5000 !== 0 || $amount > 50000) { // Validation updated to 5000
-                die("Invalid allocation amount detected. Must be in increments of $5,000 and not exceed $50,000.");
+            $amount = (int)str_replace(',', '', (string)$amount);
+            if ($amount < 0 || $amount % 5000 !== 0 || $amount > 50000) {
+                $_SESSION['message'] = "Invalid allocation amount detected. Must be in increments of $5,000 and not exceed $50,000.";
+                $_SESSION['message_type'] = 'error';
+                header("Location: quiz.php");
+                exit();
             }
             $total_allocation += $amount;
             $processed_allocations[(int)$category_id] = $amount;
         }
 
         if ($total_allocation !== 100000) {
-            die("Total allocation must be exactly $100,000.");
+            $_SESSION['message'] = "Total allocation must be exactly $100,000.";
+            $_SESSION['message_type'] = 'error';
+            header("Location: quiz.php");
+            exit();
         }
 
         $json_allocations = json_encode($processed_allocations);
@@ -436,16 +473,20 @@ if ($has_allocated_budget) {
         $stmt = $conn->prepare("INSERT INTO thread_user_budgets (user_id, quiz_id, allocations) VALUES (?, ?, ?)");
         $stmt->bind_param("iis", $user_id, $quiz_id, $json_allocations);
         if ($stmt->execute()) {
-            // Clear old quiz session data before starting fresh
-            unset($_SESSION['quiz_questions']);
-            unset($_SESSION['quiz_budget_allocations']);
-            unset($_SESSION['quiz_toolkit_used']);
-            unset($_SESSION['running_total']);
+            $stmt->close();
+            $conn->close();
+            unset($_SESSION['quiz_questions'], $_SESSION['quiz_budget_allocations'], $_SESSION['quiz_toolkit_used'], $_SESSION['running_total']);
+            $_SESSION['quiz_org_id'] = $active_org_id;
 
             header("Location: quiz.php?step=1");
             exit();
         } else {
-            die("Error saving budget. Please try again.");
+            $stmt->close();
+            $conn->close();
+            $_SESSION['message'] = "Error saving budget. Please try again.";
+            $_SESSION['message_type'] = 'error';
+            header("Location: quiz.php");
+            exit();
         }
     }
 
@@ -462,18 +503,26 @@ if ($has_allocated_budget) {
     ?>
     <main class="bg-white p-6 rounded-lg shadow-lg max-w-4xl mx-auto">
         <h2 class="text-2xl font-bold mb-2 text-center">The Strategy: Allocate Your Budget</h2>
-        <p class="text-center text-gray-600 mb-6">Allocate your <span class="font-bold">$100,000</span> budget across this week's 10 categories. Allocations must be in increments of $5,000.</p>
+        <p class="text-center text-gray-600 mb-6">Allocate your <span class="font-bold">$100,000</span> budget across this week's categories. Allocations must be in increments of $5,000.</p>
+
+        <?php if (isset($_SESSION['message'])): ?>
+            <div class="border-l-4 p-4 mb-6 bg-red-100 border-red-500 text-red-700" role="alert">
+                <p><?php echo htmlspecialchars($_SESSION['message'], ENT_QUOTES, 'UTF-8'); ?></p>
+            </div>
+            <?php unset($_SESSION['message'], $_SESSION['message_type']); ?>
+        <?php endif; ?>
 
         <form action="quiz.php" method="POST" id="budget-form">
+            <?php echo pym_csrf_field(); ?>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 mb-6">
                 <?php $category_number = 1; ?>
                 <?php foreach ($categories as $category): ?>
                     <div class="category-allocation-item">
                         <div class="flex justify-between items-center mb-1">
-                            <label for="cat-<?php echo $category['id']; ?>" class="block text-sm font-bold text-gray-800"><?php echo $category_number++; ?>. <?php echo htmlspecialchars($category['name']); ?></label>
-                            <span class="text-sm font-semibold text-indigo-600">$<span id="val-<?php echo $category['id']; ?>">10,000</span></span>
+                            <label for="cat-<?php echo (int)$category['id']; ?>" class="block text-sm font-bold text-gray-800"><?php echo $category_number++; ?>. <?php echo htmlspecialchars($category['name']); ?></label>
+                            <span class="text-sm font-semibold text-indigo-600">$<span id="val-<?php echo (int)$category['id']; ?>">10,000</span></span>
                         </div>
-                        <input type="range" name="allocations[<?php echo $category['id']; ?>]" id="cat-<?php echo $category['id']; ?>" class="budget-input w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer" value="10000" min="0" max="50000" step="5000">
+                        <input type="range" name="allocations[<?php echo (int)$category['id']; ?>]" id="cat-<?php echo (int)$category['id']; ?>" class="budget-input w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer" value="10000" min="0" max="50000" step="5000">
                     </div>
                 <?php endforeach; ?>
             </div>
@@ -547,7 +596,7 @@ if ($has_allocated_budget) {
 
             inputs.forEach(input => {
                 const valueDisplay = document.getElementById('val-' + input.id.split('-')[1]);
-                
+
                 const updateValueDisplay = () => {
                     valueDisplay.textContent = (parseInt(input.value) || 0).toLocaleString();
                 };

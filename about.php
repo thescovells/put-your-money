@@ -1,6 +1,6 @@
 <?php
-$app_slug = 'thread';
-$page_title = 'About The Thread';
+$app_slug = 'put-your-money';
+$page_title = 'About Put Your Money';
 require_once __DIR__ . '/header.php';
 ?>
 
@@ -12,7 +12,7 @@ require_once __DIR__ . '/header.php';
                 Put your budget where <span class="text-brand-orange">your brain is.</span>
             </h2>
             <p class="text-xl text-gray-700 font-medium max-w-3xl">
-                The Thread is a weekly 10-question strategic wagering quiz where players allocate a $100,000 confidence budget across 10 categories before seeing the questions—then deploy tactical multipliers to climb Individual, Company, and Role leaderboards.
+                Put Your Money is a multi-tenant weekly 10-question strategic wagering quiz where players allocate a $100,000 confidence budget across 10 categories before seeing the questions—then deploy tactical multipliers to climb Individual, Company, and Role leaderboards within their organization.
             </p>
         </div>
 
@@ -20,7 +20,7 @@ require_once __DIR__ . '/header.php';
         <div class="bg-brand-dark text-brand-light p-8 md:p-10 messy-border space-y-4">
             <h3 class="text-xs font-black uppercase tracking-[0.2em] text-brand-orange">The Unscrapable Insight</h3>
             <p class="text-2xl md:text-3xl font-display font-bold leading-snug">
-                &ldquo;Industry newsletters and internal training updates rarely get read. Turning weekly industry news into a high-stakes budget-wagering game with agency leaderboards and collectible badges makes staying sharp genuinely fun.&rdquo;
+                &ldquo;Industry newsletters and internal training updates rarely get read. Turning weekly industry news into a high-stakes budget-wagering game with team leaderboards and collectible badges makes staying sharp genuinely fun.&rdquo;
             </p>
         </div>
 
@@ -51,21 +51,21 @@ require_once __DIR__ . '/header.php';
 
             <div class="bg-white p-6 messy-border-alt space-y-3">
                 <div class="text-brand-orange font-display font-black text-4xl">04</div>
-                <h4 class="font-display font-bold text-xl uppercase">Full Admin Quiz Studio</h4>
+                <h4 class="font-display font-bold text-xl uppercase">Multi-Tenant Organization Studio</h4>
                 <p class="text-gray-700 text-sm leading-relaxed">
-                    Built-in admin panel (<code class="bg-gray-100 px-1.5 py-0.5 text-xs">/thread/admin/</code>) to manage weekly quizzes, 10 categories, questions, roles, users, and optional company domain whitelisting.
+                    Spin up your own isolated organization workspace, invite teammates with a code or email domain, and run custom weekly quizzes via <code class="bg-gray-100 px-1.5 py-0.5 text-xs">/put-your-money/admin/</code>.
                 </p>
             </div>
         </div>
 
         <div class="pt-4 flex flex-wrap gap-4">
-            <a href="/thread/" class="bg-brand-dark text-brand-light px-8 py-4 font-bold text-sm uppercase tracking-widest messy-border hover:bg-brand-orange transition-colors">
-                Play The Thread &rarr;
+            <a href="/put-your-money/" class="bg-brand-dark text-brand-light px-8 py-4 font-bold text-sm uppercase tracking-widest messy-border hover:bg-brand-orange transition-colors">
+                Play Put Your Money &rarr;
             </a>
-            <a href="/thread/manual.php" class="bg-white text-brand-dark px-8 py-4 font-bold text-sm uppercase tracking-widest messy-border-alt hover:bg-gray-100 transition-colors">
+            <a href="/put-your-money/manual.php" class="bg-white text-brand-dark px-8 py-4 font-bold text-sm uppercase tracking-widest messy-border-alt hover:bg-gray-100 transition-colors">
                 Read How to Play
             </a>
-            <a href="https://github.com/thescovells/thread" target="_blank" rel="noopener noreferrer" class="bg-white text-brand-dark px-8 py-4 font-bold text-sm uppercase tracking-widest border-2 border-brand-dark hover:bg-brand-dark hover:text-white transition-colors">
+            <a href="https://github.com/thescovells/put-your-money" target="_blank" rel="noopener noreferrer" class="bg-white text-brand-dark px-8 py-4 font-bold text-sm uppercase tracking-widest border-2 border-brand-dark hover:bg-brand-dark hover:text-white transition-colors">
                 View Source on GitHub
             </a>
         </div>

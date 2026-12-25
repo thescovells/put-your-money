@@ -2,27 +2,28 @@
 // summary.php - Displays the quiz results and post-campaign analysis.
 
 require_once 'auth_check.php';
-require_once 'config.php';
-require_once 'db.php';
 
-$user_id = $_SESSION['user_id'];
+$user_id = (int)$_SESSION['user_id'];
 $quiz_id = (int)($_GET['quiz_id'] ?? 0);
 
 if (empty($quiz_id)) {
+    $conn->close();
     header('Location: dashboard.php');
     exit();
 }
 
-// --- Fetch Data ---
+// --- Fetch Data (Scoped to Active Organization) ---
 
 // 1. Get user's score and quiz title.
-$stmt = $conn->prepare("SELECT s.total_score_budget, q.title FROM thread_scores s JOIN thread_quizzes q ON s.quiz_id = q.id WHERE s.user_id = ? AND s.quiz_id = ?");
-$stmt->bind_param("ii", $user_id, $quiz_id);
+$stmt = $conn->prepare("SELECT s.total_score_budget, q.title FROM thread_scores s JOIN thread_quizzes q ON s.quiz_id = q.id WHERE s.user_id = ? AND s.quiz_id = ? AND q.org_id = ?");
+$stmt->bind_param("iii", $user_id, $quiz_id, $active_org_id);
 $stmt->execute();
 $summary_result = $stmt->get_result();
 
 if ($summary_result->num_rows === 0) {
-    $_SESSION['message'] = "Could not find your score for this quiz.";
+    $stmt->close();
+    $conn->close();
+    $_SESSION['message'] = "Could not find your score for this quiz in your active organization.";
     $_SESSION['message_type'] = 'error';
     header('Location: dashboard.php');
     exit();
@@ -32,7 +33,7 @@ $stmt->close();
 
 // 2. Get all questions and user's answers for the PCA.
 $pca_sql = "
-    SELECT 
+    SELECT
         q.question_text, q.option_a, q.option_b, q.option_c, q.option_d, q.correct_answer, q.pca_text, q.pca_link,
         ua.chosen_answer, ua.is_correct, ua.budget_won_lost
     FROM thread_questions q
@@ -44,20 +45,19 @@ $pca_sql = "
 $stmt = $conn->prepare($pca_sql);
 $stmt->bind_param("ii", $user_id, $quiz_id);
 $stmt->execute();
-$pca_result = $stmt->get_result();
-$pca_data = $pca_result->fetch_all(MYSQLI_ASSOC);
+$pca_data = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
 
-// 3. Get Percentile Rank
+// 3. Get Percentile Rank (scoped to active org)
 $percentile_sql = "
     SELECT
-        (SELECT COUNT(*) FROM thread_scores s2 WHERE s2.quiz_id = s.quiz_id AND s2.total_score_budget < s.total_score_budget) AS lower_scores,
-        (SELECT COUNT(*) FROM thread_scores s3 WHERE s3.quiz_id = s.quiz_id) AS total_players
+        (SELECT COUNT(*) FROM thread_scores s2 WHERE s2.quiz_id = s.quiz_id AND s2.org_id = ? AND s2.total_score_budget < s.total_score_budget) AS lower_scores,
+        (SELECT COUNT(*) FROM thread_scores s3 WHERE s3.quiz_id = s.quiz_id AND s3.org_id = ?) AS total_players
     FROM thread_scores s
-    WHERE s.user_id = ? AND s.quiz_id = ?
+    WHERE s.user_id = ? AND s.quiz_id = ? AND s.org_id = ?
 ";
 $stmt = $conn->prepare($percentile_sql);
-$stmt->bind_param("ii", $user_id, $quiz_id);
+$stmt->bind_param("iiiii", $active_org_id, $active_org_id, $user_id, $quiz_id, $active_org_id);
 $stmt->execute();
 $percentile_data = $stmt->get_result()->fetch_assoc();
 $percentile = 0;
@@ -66,42 +66,34 @@ if ($percentile_data && $percentile_data['total_players'] > 0) {
 }
 $stmt->close();
 
-// 4. Get Score Distribution for Chart
+// 4. Get Score Distribution for Chart (scoped to active org)
 $distribution_sql = "
-    SELECT 
+    SELECT
         FLOOR(total_score_budget / 10000) * 10000 as score_bucket,
         COUNT(*) as player_count
     FROM thread_scores
-    WHERE quiz_id = ?
+    WHERE quiz_id = ? AND org_id = ?
     GROUP BY score_bucket
     ORDER BY score_bucket ASC
 ";
 $stmt = $conn->prepare($distribution_sql);
-$stmt->bind_param("i", $quiz_id);
+$stmt->bind_param("ii", $quiz_id, $active_org_id);
 $stmt->execute();
-$distribution_result = $stmt->get_result();
-$distribution_data = $distribution_result->fetch_all(MYSQLI_ASSOC);
+$distribution_data = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
 
 // 5. Check for and award any new achievements
 require_once 'achievement_engine.php';
-$newly_awarded_achievements = checkAndAwardAchievements($user_id, $quiz_id, $conn);
-
+$newly_awarded_achievements = checkAndAwardAchievements($user_id, $quiz_id, $conn, $active_org_id);
 
 $conn->close();
 
-// Process data for chart
 $chart_data = [];
-$max_players_in_bucket = 0;
 foreach ($distribution_data as $row) {
     $chart_data[$row['score_bucket']] = $row['player_count'];
-    if ($row['player_count'] > $max_players_in_bucket) {
-        $max_players_in_bucket = $row['player_count'];
-    }
 }
 $user_score_bucket = floor($summary_data['total_score_budget'] / 10000) * 10000;
 
-// --- Display Page ---
 include '_header.php';
 ?>
 <main class="bg-white p-6 rounded-lg shadow-md max-w-4xl mx-auto">
@@ -110,14 +102,13 @@ include '_header.php';
         <p class="text-lg mt-2">Here's your debrief for <span class="font-semibold"><?php echo htmlspecialchars($summary_data['title']); ?></span>.</p>
         <div class="mt-4">
             <p class="text-xl">Your Final Score:</p>
-            <p class="text-6xl font-bold <?php echo ($summary_data['total_score_budget'] >= 0) ? 'text-green-600' : 'text-red-600'; ?>" id="final-score" data-score="<?php echo $summary_data['total_score_budget']; ?>">
+            <p class="text-6xl font-bold <?php echo ($summary_data['total_score_budget'] >= 0) ? 'text-green-600' : 'text-red-600'; ?>" id="final-score" data-score="<?php echo (int)$summary_data['total_score_budget']; ?>">
                 $0
             </p>
         </div>
     </div>
 
     <?php if (!empty($newly_awarded_achievements)): ?>
-    <!-- Newly Unlocked Achievements Section -->
     <div id="new-achievements" class="bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 rounded-lg mb-8">
         <h3 class="text-xl font-bold mb-4 text-center">🏆 Achievement Unlocked! 🏆</h3>
         <div class="space-y-3">
@@ -134,8 +125,6 @@ include '_header.php';
     </div>
     <?php endif; ?>
 
-
-    <!-- Score Detail & Comparison Block -->
     <div class="bg-gray-50 p-6 rounded-lg mb-8">
         <h3 class="text-xl font-bold mb-4 text-center">Your Performance Snapshot</h3>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
@@ -152,7 +141,6 @@ include '_header.php';
         </div>
     </div>
 
-    <!-- Post-Campaign Analysis (PCA) Section -->
     <div>
         <h3 class="text-2xl font-bold text-center mb-6">Post-Campaign Analysis</h3>
         <div class="space-y-4">
@@ -160,13 +148,13 @@ include '_header.php';
                 <div class="border rounded-lg p-4" x-data="{ open: false }">
                     <div class="flex justify-between items-center">
                         <div>
-                            <h4 class="font-semibold text-lg">Question <?php echo $index + 1; ?>: 
+                            <h4 class="font-semibold text-lg">Question <?php echo $index + 1; ?>:
                                 <?php if ($item['is_correct']): ?>
                                     <span class="text-green-600">Correct</span>
                                     <span class="text-green-600 font-semibold">(+$<?php echo number_format($item['budget_won_lost']); ?>)</span>
                                 <?php else: ?>
                                     <span class="text-red-600">Incorrect</span>
-                                    <span class="text-red-600 font-semibold">($<?php echo number_format(abs($item['budget_won_lost'])); ?>)</span>
+                                    <span class="text-red-600 font-semibold">(-$<?php echo number_format(abs($item['budget_won_lost'])); ?>)</span>
                                 <?php endif; ?>
                             </h4>
                             <p class="text-sm text-gray-700 mt-1"><?php echo htmlspecialchars($item['question_text']); ?></p>
@@ -193,24 +181,21 @@ include '_header.php';
     </div>
 </main>
 
-<!-- Include Alpine.js for the expand/collapse functionality -->
 <script src="https://cdn.jsdelivr.net/gh/alpinejs/alpine@v2.x.x/dist/alpine.min.js" defer></script>
-<!-- Include Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    // Animate the final score
     const scoreElement = document.getElementById('final-score');
     const finalScore = parseInt(scoreElement.getAttribute('data-score'));
-    const duration = 1500; // Animation duration in ms
+    const duration = 1500;
     let startTime = null;
 
     function animateScore(timestamp) {
         if (!startTime) startTime = timestamp;
         const progress = Math.min((timestamp - startTime) / duration, 1);
         const currentScore = Math.floor(progress * finalScore);
-        
+
         const sign = currentScore < 0 ? '-' : '';
         const absScore = Math.abs(currentScore);
         scoreElement.textContent = sign + '$' + absScore.toLocaleString();
@@ -224,14 +209,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     requestAnimationFrame(animateScore);
 
-    // --- Initialize Score Distribution Chart ---
     const chartCtx = document.getElementById('scoreDistributionChart').getContext('2d');
     const chartData = <?php echo json_encode($chart_data); ?>;
-    const userBucket = <?php echo $user_score_bucket; ?>;
+    const userBucket = <?php echo (int)$user_score_bucket; ?>;
 
     const labels = Object.keys(chartData).map(bucket => (parseInt(bucket) / 1000) + 'k');
     const data = Object.values(chartData);
-    
+
     const backgroundColors = Object.keys(chartData).map(bucket => {
         return parseInt(bucket) === userBucket ? 'rgba(59, 130, 246, 0.8)' : 'rgba(156, 163, 175, 0.8)';
     });
@@ -252,32 +236,17 @@ document.addEventListener('DOMContentLoaded', () => {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: {
-                    display: false
-                },
+                legend: { display: false },
                 tooltip: {
                     callbacks: {
-                        title: function(context) {
-                            return 'Score Bucket: ' + context[0].label;
-                        },
-                        label: function(context) {
-                            return 'Players: ' + context.raw;
-                        }
+                        title: function(context) { return 'Score Bucket: ' + context[0].label; },
+                        label: function(context) { return 'Players: ' + context.raw; }
                     }
                 }
             },
             scales: {
-                y: {
-                    beginAtZero: true,
-                    ticks: {
-                        stepSize: 1 // Ensure y-axis has integer steps
-                    }
-                },
-                x: {
-                    grid: {
-                        display: false
-                    }
-                }
+                y: { beginAtZero: true, ticks: { stepSize: 1 } },
+                x: { grid: { display: false } }
             }
         }
     });

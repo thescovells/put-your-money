@@ -1,9 +1,13 @@
+<?php
+require_once __DIR__ . '/config.php';
+pym_start_session();
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>The Thread</title>
+    <title>Put Your Money</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,25 +36,14 @@
     </style>
 </head>
 <body class="antialiased min-h-screen flex flex-col">
-    <?php $app_slug = 'thread'; require_once __DIR__ . '/../components/brand-bar.php'; ?>
+    <?php $app_slug = 'put-your-money'; require_once __DIR__ . '/../components/brand-bar.php'; ?>
     <div class="container mx-auto p-4 md:p-6 flex-grow">
         <header class="text-center mb-8">
-            <h1 class="font-logo text-5xl md:text-6xl font-bold logo-gradient" style="text-shadow: 2px 2px 4px rgba(0,0,0,0.05);">The Thread</h1>
+            <h1 class="font-logo text-5xl md:text-6xl font-bold logo-gradient" style="text-shadow: 2px 2px 4px rgba(0,0,0,0.05);">Put Your Money</h1>
             <p class="text-lg text-gray-500 mt-2">"Put your budget where your brain is."</p>
         </header>
 
         <?php
-        // If the user is logged in, display the main navigation bar.
-        if (session_status() === PHP_SESSION_NONE) {
-            session_name('thread_session');
-            session_set_cookie_params([
-                'path' => '/thread/',
-                'secure' => true,
-                'httponly' => true,
-                'samesite' => 'Lax'
-            ]);
-            session_start();
-        }
         if (isset($_SESSION['logged_in']) && $_SESSION['logged_in'] === true) {
             include '_nav.php';
         }

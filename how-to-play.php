@@ -15,7 +15,7 @@ include '_header.php';
 </style>
 
 <main class="bg-white p-4 md:p-6 rounded-lg shadow-lg max-w-4xl mx-auto">
-    <h2 class="text-3xl font-bold text-center mb-6 font-logo">How to Play The Thread</h2>
+    <h2 class="text-3xl font-bold text-center mb-6 font-logo">How to Play Put Your Money</h2>
 
     <div class="space-y-8 text-gray-700">
         

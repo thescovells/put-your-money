@@ -1,57 +1,47 @@
 <?php
-// performance.php - Displays the user's score history and percentile ranks.
+// performance.php - Displays the user's score history and percentile ranks for the active organization.
 
 require_once 'auth_check.php';
-require_once 'config.php';
-require_once 'db.php';
 
-$user_id = $_SESSION['user_id'];
+$user_id = (int)$_SESSION['user_id'];
 
-// --- Fetch Data ---
-// This query fetches all of a user's scores and calculates their percentile rank for each quiz.
 $history_sql = "
-    SELECT 
+    SELECT
         s.quiz_id,
         s.total_score_budget,
         q.title,
         (
-            SELECT COUNT(*) 
-            FROM thread_scores s2 
-            WHERE s2.quiz_id = s.quiz_id AND s2.total_score_budget < s.total_score_budget
+            SELECT COUNT(*)
+            FROM thread_scores s2
+            WHERE s2.quiz_id = s.quiz_id AND s2.org_id = ? AND s2.total_score_budget < s.total_score_budget
         ) AS lower_scores,
         (
-            SELECT COUNT(*) 
-            FROM thread_scores s3 
-            WHERE s3.quiz_id = s.quiz_id
+            SELECT COUNT(*)
+            FROM thread_scores s3
+            WHERE s3.quiz_id = s.quiz_id AND s3.org_id = ?
         ) AS total_players
     FROM thread_scores s
     JOIN thread_quizzes q ON s.quiz_id = q.id
-    WHERE s.user_id = ?
+    WHERE s.user_id = ? AND s.org_id = ? AND q.org_id = ?
     ORDER BY q.start_date DESC
 ";
 
 $stmt = $conn->prepare($history_sql);
-$stmt->bind_param("i", $user_id);
+$stmt->bind_param("iiiii", $active_org_id, $active_org_id, $user_id, $active_org_id, $active_org_id);
 $stmt->execute();
-$history_result = $stmt->get_result();
-$history = $history_result->fetch_all(MYSQLI_ASSOC);
+$history = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
 $conn->close();
 
-// Process data for the chart - reverse the array to show chronological order
 $chart_history = array_reverse($history);
 $chart_labels = json_encode(array_column($chart_history, 'title'));
 $chart_data = json_encode(array_column($chart_history, 'total_score_budget'));
 
-// --- Display Page ---
 include '_header.php';
 ?>
 <style>
-    /* Responsive Table CSS */
     @media screen and (max-width: 768px) {
-        .responsive-table thead {
-            display: none;
-        }
+        .responsive-table thead { display: none; }
         .responsive-table tr {
             display: block;
             margin-bottom: 1rem;
@@ -67,9 +57,7 @@ include '_header.php';
             text-align: right;
             border-bottom: 1px solid #e5e7eb;
         }
-        .responsive-table td:last-child {
-            border-bottom: none;
-        }
+        .responsive-table td:last-child { border-bottom: none; }
         .responsive-table td::before {
             content: attr(data-label);
             font-weight: 600;
@@ -79,12 +67,14 @@ include '_header.php';
     }
 </style>
 <main class="bg-white p-4 md:p-6 rounded-lg shadow-lg max-w-4xl mx-auto">
-    <h2 class="text-3xl font-bold text-center mb-8 font-logo">My Performance History</h2>
+    <h2 class="text-3xl font-bold text-center mb-2 font-logo">My Performance History</h2>
+    <p class="text-center text-xs uppercase tracking-widest font-semibold text-indigo-600 mb-8">
+        <?php echo htmlspecialchars($_SESSION['active_org_name'] ?? 'Workspace', ENT_QUOTES, 'UTF-8'); ?>
+    </p>
 
     <?php if (empty($history)): ?>
-        <p class="text-center text-gray-600">You haven't completed any quizzes yet. Play your first quiz to see your performance history here!</p>
+        <p class="text-center text-gray-600">You haven't completed any quizzes in this organization yet. Play your first quiz to see your performance history here!</p>
     <?php else: ?>
-        <!-- Performance Chart -->
         <div class="mb-12">
             <h3 class="text-xl font-bold text-center mb-4">Your Score Over Time</h3>
             <div class="h-64">
@@ -106,7 +96,6 @@ include '_header.php';
                 <tbody class="text-gray-700">
                     <?php foreach ($history as $item): ?>
                         <?php
-                        // Calculate percentile
                         $percentile = 0;
                         if ($item['total_players'] > 0) {
                             $percentile = round(($item['lower_scores'] / $item['total_players']) * 100);
@@ -121,7 +110,7 @@ include '_header.php';
                                 <span class="font-semibold">Top <?php echo 100 - $percentile; ?>%</span>
                             </td>
                             <td data-label="Actions" class="text-center">
-                                <a href="summary.php?quiz_id=<?php echo $item['quiz_id']; ?>" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-1 px-3 rounded">
+                                <a href="summary.php?quiz_id=<?php echo (int)$item['quiz_id']; ?>" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-1 px-3 rounded">
                                     View Details
                                 </a>
                             </td>
@@ -154,17 +143,11 @@ document.addEventListener('DOMContentLoaded', () => {
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    display: false
-                }
-            },
+            plugins: { legend: { display: false } },
             scales: {
                 y: {
                     ticks: {
-                        callback: function(value, index, values) {
-                            return '$' + value.toLocaleString();
-                        }
+                        callback: function(value) { return '$' + value.toLocaleString(); }
                     }
                 }
             }
