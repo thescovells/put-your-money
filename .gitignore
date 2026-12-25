@@ -1,0 +1,9 @@
+.DS_Store
+config.local.php
+migrate_data.php
+reset_user_play_data.sql
+functional_specification.md
+achievements.md
+executive.md
+executive_summary.html
+table_definitions.md
